@@ -57,6 +57,7 @@ const ROWS = {
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
 let inputs = startInputs();
 let offerPrice = null;
+let knkOpen = false;
 
 function loadState() {
   try {
@@ -67,6 +68,7 @@ function loadState() {
     for (const key of EDIT_KEYS) {
       if (Object.hasOwn(data, key) && isNum(data[key])) inputs[key] = clampField(key, data[key]);
     }
+    knkOpen = data.knkOpen === true;
     if (isNum(data.offerPrice) && data.offerPrice > 0) offerPrice = clampField('offerPrice', data.offerPrice);
   } catch {
     // Speicher nicht lesbar oder Inhalt ungültig: Startwerte bleiben.
@@ -78,6 +80,7 @@ function saveState() {
     const data = {};
     for (const key of EDIT_KEYS) data[key] = inputs[key];
     data.offerPrice = offerPrice;
+    data.knkOpen = knkOpen;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
     // Speichern nicht möglich (z. B. privater Modus): Seite funktioniert weiter.
@@ -324,6 +327,8 @@ function renderKnk(r) {
   const text = `Die Summe der drei Sätze (${Fmt.percent(r.knkSumPercent)}) wird auf volle Prozent aufgerundet. Wirksam: ${Fmt.fieldNumber(r.knkPercent, 0)}\u00a0%`
     + (none || r.closingCosts === null ? '.' : `, das sind ${Fmt.euro(r.closingCosts)} beim möglichen Ankaufspreis.`);
   document.getElementById('knk-box').replaceChildren(el('p', '', text));
+  document.getElementById('knk-sum').textContent = `Eingerechnet: ${Fmt.fieldNumber(r.knkPercent, 0)}\u00a0%`
+    + (none || r.closingCosts === null ? '' : ` = ${Fmt.euro(r.closingCosts)}`);
 }
 
 function renderFinSum(r) {
@@ -425,6 +430,15 @@ function build() {
     sliderRow('targetMargin', () => 'GIK = Gesamtkosten des Projekts (Ankauf, Nebenkosten, Sanierung, Finanzierung, Haltekosten).'),
     sliderRow('renovationCosts'),
     sliderRow('otherCosts'),
+  );
+  // Kaufnebenkosten ein- und ausblendbar. Rechnen immer mit, der Zustand wird gemerkt.
+  const knkGroup = document.getElementById('knk-group');
+  knkGroup.open = knkOpen;
+  knkGroup.addEventListener('toggle', () => {
+    knkOpen = knkGroup.open;
+    saveState();
+  });
+  document.getElementById('sec-knk').append(
     sliderRow('brokerPercent'),
     sliderRow('transferTaxPercent'),
     sliderRow('notaryPercent'),
