@@ -271,18 +271,25 @@ function renderCard(r) {
   const none = noPurchase(r);
   const card = document.getElementById('result');
   card.dataset.ampel = none ? AMPEL.RED : r.ampel;
-  const hero = el('div', 'hero');
-  hero.append(
+  const hero = el('div', 'hero hero-pair');
+  const saleCol = el('div', 'hero-col');
+  saleCol.append(
+    el('span', 'cap', 'Verkaufspreis'),
+    el('span', 'hero-fig va-sale', Fmt.euro(r.salePrice)),
+    el('span', 'sub', r.salePrice === null ? 'nicht ermittelbar' : Fmt.perSqm(r.salePricePerSqm)),
+  );
+  const buyCol = el('div', 'hero-col');
+  buyCol.append(
     el('span', 'cap', 'Möglicher Ankaufspreis'),
-    el('span', 'hero-fig', none ? '–' : Fmt.euro(r.maxPurchasePrice)),
+    el('span', 'hero-fig va-buy', none ? '–' : Fmt.euro(r.maxPurchasePrice)),
     el('span', 'sub', none ? 'Zu diesen Werten ist kein Ankauf möglich.' : Fmt.perSqm(r.maxPurchasePricePerSqm)),
   );
-  const cells = el('div', 'cells');
+  hero.append(saleCol, buyCol);
+  const cells = el('div', 'cells va-cells');
   cells.append(
-    cell('Verkaufspreis', Fmt.euro(r.salePrice), r.salePrice === null ? 'nicht ermittelbar' : Fmt.perSqm(r.salePricePerSqm)),
     cell('Gewinn', none ? '–' : Fmt.euro(r.profit), none ? '' : 'bei Zielmarge'),
-    cell('Gesamtkosten (GIK)', none ? '–' : Fmt.euro(r.totalInvestment), none ? '' : Fmt.perSqm(r.totalInvestmentPerSqm)),
-    cell('Marge auf GIK', none ? '–' : Fmt.percent(r.marginPercent), none ? '' : `Ziel ${Fmt.percent(r.effectiveMargin)}`, none ? '' : r.ampel),
+    cell('GIK', none ? '–' : Fmt.euro(r.totalInvestment), none ? '' : Fmt.perSqm(r.totalInvestmentPerSqm)),
+    cell('Marge', none ? '–' : Fmt.percent(r.marginPercent), none ? '' : 'auf GIK', none ? '' : r.ampel),
   );
   document.getElementById('result-body').replaceChildren(hero, cells);
 }
@@ -404,11 +411,11 @@ function refresh() {
 function build() {
   const verkauf = document.getElementById('sec-verkauf');
   verkauf.append(
+    sliderRow('maxSalePricePerSqm', (v) => (v === 0 ? '0 = ohne Grenze.' : '')),
     sliderRow('livingArea'),
     sliderRow('rentPerSqm'),
     monthlyRentRow(),
     sliderRow('minYield'),
-    sliderRow('maxSalePricePerSqm', (v) => (v === 0 ? '0 = ohne Grenze.' : '')),
     sliderRow('salesCommissionPercent', () => (lastResult && lastResult.salesCommission !== null
       ? `Vom Verkaufspreis: ${Fmt.euro(lastResult.salesCommission)}. Mindert den möglichen Ankaufspreis.`
       : 'Anteil am Verkaufspreis.')),
