@@ -49,7 +49,7 @@ const ROWS = {
   processingFeePercent: { label: 'Bearbeitungsgebühr', min: 0, max: 5, step: 0.1 },
   hausgeld: { label: 'Hausgeld p. M.', min: 0, max: 2000, step: 10 },
   heatingCosts: { label: 'Strom und Heizung p. M.', min: 0, max: 1000, step: 10 },
-  salesCommissionPercent: { label: 'Vertriebskosten, Anteil am Verkaufspreis', min: 0, max: 20, step: 0.5 },
+  salesCommissionPercent: { label: 'Vertriebsprovision', min: 0, max: 20, step: 0.5 },
 };
 
 // MARK: - Zustand und Speicher
@@ -344,7 +344,7 @@ function renderPath(r) {
   }
   const minus = (v) => Fmt.currency(-v);
   const rows = [qrow('Verkaufspreis', Fmt.currency(r.salePrice))];
-  if (r.salesCommission > 0) rows.push(qrow('Vertriebskosten', minus(r.salesCommission)));
+  if (r.salesCommission > 0) rows.push(qrow('Vertriebsprovision', minus(r.salesCommission)));
   rows.push(
     qrow('Gewinn bei Zielmarge', minus(r.profit)),
     qrow('Sanierung', minus(r.renovationTotal)),
@@ -409,6 +409,9 @@ function build() {
     monthlyRentRow(),
     sliderRow('minYield'),
     sliderRow('maxSalePricePerSqm', (v) => (v === 0 ? '0 = ohne Grenze.' : '')),
+    sliderRow('salesCommissionPercent', () => (lastResult && lastResult.salesCommission !== null
+      ? `Vom Verkaufspreis: ${Fmt.euro(lastResult.salesCommission)}. Mindert den möglichen Ankaufspreis.`
+      : 'Anteil am Verkaufspreis.')),
   );
   const ankauf = document.getElementById('sec-ankauf');
   ankauf.append(
@@ -420,7 +423,7 @@ function build() {
     sliderRow('notaryPercent'),
   );
   const fin = document.getElementById('sec-fin');
-  for (const key of ['durationMonths', 'loanPercent', 'interestPercent', 'processingFeePercent', 'hausgeld', 'heatingCosts', 'salesCommissionPercent']) {
+  for (const key of ['durationMonths', 'loanPercent', 'interestPercent', 'processingFeePercent', 'hausgeld', 'heatingCosts']) {
     fin.append(sliderRow(key));
   }
   document.getElementById('sec-offer').append(offerRow());
