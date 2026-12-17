@@ -59,3 +59,200 @@ export function fitPill(input) {
     input.style.fontSize = `${Math.max(base * 0.6, (base * avail * 0.98) / needed)}px`;
   }
 }
+
+// MARK: - Bewegung: Umschalter, Regler, Halten
+
+export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const segs = new Set();
+let segResizeBound = false;
+
+/**
+ * Gleitender Hintergrund-Indikator eines Umschalters (.seg). Der gedrückte Knopf (aria-pressed="true") bekommt ihn;
+ * ohne gedrückten Knopf ist er unsichtbar. Die Kante in Bewegungsrichtung läuft zuerst (CSS: .seg-ind[data-dir]).
+ * instant: ohne Gleitbewegung positionieren (erste Anzeige, Größenänderung).
+ */
+export function syncSeg(seg, instant = false) {
+  if (!segResizeBound) {
+    segResizeBound = true;
+    window.addEventListener('resize', () => syncSegs(true));
+  }
+  segs.add(seg);
+  let ind = seg.querySelector(':scope > .seg-ind');
+  if (!ind) {
+    ind = el('span', 'seg-ind');
+    ind.setAttribute('aria-hidden', 'true');
+    seg.prepend(ind);
+  }
+  // Ausgeblendeter Umschalter lässt sich nicht messen: beim nächsten Anzeigen ohne Gleitbewegung.
+  if (seg.offsetWidth === 0) {
+    ind.dataset.ready = '';
+    return;
+  }
+  const btn = seg.querySelector(':scope > .seg-btn[aria-pressed="true"]');
+  if (!btn) {
+    ind.hidden = true;
+    return;
+  }
+  const left = btn.offsetLeft;
+  const right = seg.clientWidth - (left + btn.offsetWidth);
+  const glide = ind.dataset.ready === '1' && !instant;
+  ind.hidden = false;
+  if (glide) {
+    const prev = Number(ind.dataset.left);
+    if (left !== prev) ind.dataset.dir = left > prev ? 'right' : 'left';
+  } else {
+    ind.style.transition = 'none';
+  }
+  ind.style.left = `${left}px`;
+  ind.style.right = `${right}px`;
+  if (!glide) {
+    void ind.offsetWidth; // Position ohne Übergang übernehmen, dann Übergänge wieder zulassen
+    ind.style.transition = '';
+  }
+  ind.dataset.left = String(left);
+  ind.dataset.ready = '1';
+}
+
+/** Alle bekannten Umschalter neu ausrichten (nach Sichtbarkeitswechsel oder Größenänderung). */
+export function syncSegs(instant = false) {
+  for (const seg of segs) {
+    if (seg.isConnected) syncSeg(seg, instant);
+    else segs.delete(seg);
+  }
+}
+
+/**
+ * Gedrückt halten statt Klick: Der Knopf füllt sich (Klasse is-holding, Balken .hold-fill) und ruft nach ms
+ * Millisekunden onConfirm. Loslassen, Verlassen oder Abbrechen ohne Aktion. Leertaste/Enter: keydown startet, keyup bricht ab.
+ */
+export function holdToConfirm(button, onConfirm, ms = 1200) {
+  let timer = 0;
+  const start = () => {
+    if (timer) return;
+    button.classList.add('is-holding');
+    timer = setTimeout(() => {
+      timer = 0;
+      button.classList.remove('is-holding');
+      onConfirm();
+    }, ms);
+  };
+  const cancel = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = 0;
+    button.classList.remove('is-holding');
+  };
+  const isKey = (event) => event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar';
+
+  button.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    start();
+  });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) button.addEventListener(type, cancel);
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('keydown', (event) => {
+    if (!isKey(event)) return;
+    event.preventDefault();
+    if (!event.repeat) start();
+  });
+  button.addEventListener('keyup', (event) => {
+    if (!isKey(event)) return;
+    event.preventDefault();
+    cancel();
+  });
+}
+
+/**
+ * Wertblase über dem Daumen eines Reglers. Erscheint nur beim Ziehen (pointerdown), neigt sich mit der
+ * Zuggeschwindigkeit wie ein Pendel (entgegen der Zugrichtung, max. ±20°) und schwingt mit Dämpfung auf 0° zurück.
+ * wrap: position:relative um den Regler. bubble: aria-hidden Blase in wrap. format(): Anzeigetext.
+ * Mit prefers-reduced-motion keine Neigung (Blase wird trotzdem ein- und ausgeblendet).
+ */
+export function valueBubble({ slider, wrap, bubble, format }) {
+  const MAX_DEG = 20;
+  const DEG_PER_PX_MS = 25;
+  const STIFFNESS = 120;
+  const DAMPING = 12;
+  const STEP = 1 / 60;
+  let dragging = false;
+  let lastX = null;
+  let lastT = 0;
+  let lastMove = 0;
+  let vel = 0; // px je ms
+  let angle = 0;
+  let omega = 0;
+  let frame = 0;
+
+  const fraction = () => {
+    const min = Number(slider.min);
+    const span = Number(slider.max) - min;
+    return span > 0 ? Math.min(Math.max((Number(slider.value) - min) / span, 0), 1) : 0;
+  };
+  // Mitte des Daumens (22 px breit) in px relativ zum Regler.
+  const thumbX = () => 11 + fraction() * (wrap.clientWidth - 22);
+
+  const setTilt = () => {
+    bubble.style.transform = `translateX(-50%) rotate(${angle.toFixed(2)}deg)`;
+  };
+
+  const place = () => {
+    const width = wrap.clientWidth;
+    const bw = bubble.offsetWidth;
+    const x = thumbX();
+    const left = bw > 0 && bw < width ? Math.min(Math.max(x, bw / 2), width - bw / 2) : x;
+    bubble.style.left = `${left}px`;
+  };
+
+  const tick = (now) => {
+    frame = 0;
+    const moving = dragging && now - lastMove < 120;
+    const speed = Math.max(-MAX_DEG, Math.min(MAX_DEG, vel * DEG_PER_PX_MS));
+    const goal = moving ? -speed : 0;
+    omega += (-STIFFNESS * (angle - goal) - DAMPING * omega) * STEP;
+    angle += omega * STEP;
+    setTilt();
+    if (!dragging && Math.abs(angle) < 0.05 && Math.abs(omega) < 0.05) {
+      angle = 0;
+      omega = 0;
+      setTilt();
+      return;
+    }
+    frame = requestAnimationFrame(tick);
+  };
+
+  const kick = () => {
+    if (!frame && !reducedMotion()) frame = requestAnimationFrame(tick);
+  };
+
+  slider.addEventListener('pointerdown', () => {
+    dragging = true;
+    lastX = null;
+    vel = 0;
+    bubble.textContent = format();
+    place();
+    setTilt(); // zentriert die Blase über dem Daumen (translateX -50 %)
+    bubble.classList.add('is-on');
+  });
+
+  slider.addEventListener('input', () => {
+    if (!dragging) return; // Tastatur und Schritte ohne Ziehen zeigen keine Blase
+    bubble.textContent = format();
+    place();
+    const t = performance.now();
+    const x = thumbX();
+    if (lastX !== null && t > lastT) vel = (vel + (x - lastX) / (t - lastT)) / 2;
+    lastX = x;
+    lastT = t;
+    lastMove = t;
+    kick();
+  });
+
+  const release = () => {
+    dragging = false;
+    bubble.classList.remove('is-on');
+    kick();
+  };
+  for (const type of ['pointerup', 'pointercancel', 'touchend', 'change']) slider.addEventListener(type, release);
+}

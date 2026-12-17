@@ -13,7 +13,7 @@ import { FIELDS, GROUPS, setDefaultOverrides } from '../fields.js';
 import { Fmt, fieldDisplay, parseNumber } from '../format.js';
 import { cleanLibrary } from '../library.js';
 import { cleanPriceList } from '../pricelist.js';
-import { el, setHint, fitText, fitPill } from './controls.js';
+import { el, setHint, fitText, fitPill, syncSeg, syncSegs, valueBubble, reducedMotion } from './controls.js';
 import { installScrollKeeper, tapOutsideBlurs } from './scroll.js';
 import { initDialogs } from './dialogs.js';
 import { initObjects, renderObjects } from './objects.js';
@@ -22,6 +22,7 @@ import { initActions, updateActions, checkIncomingLink } from './actions.js';
 import { createPriceBox } from './pricebox.js';
 import { initQuickie, isQuickieActive, setQuickieActive, renderQuickie } from './quickie.js';
 import { createExposeBox } from './exposebox.js';
+import { installRubberBand } from './rubberband.js';
 
 const AMPEL_TEXT = Object.freeze({ gruen: 'Grün', gelb: 'Gelb', rot: 'Rot' });
 const VIEWS = Object.freeze(['rechner', 'objekte', 'einstellungen']);
@@ -195,8 +196,14 @@ function numberRow(key) {
   slider.setAttribute('aria-label', spec.label);
   slider.dataset.focusKey = `slider:${key}`;
 
+  // Wrapper nur für die Wertblase über dem Daumen (absolut, belegt keinen Platz).
+  const sliderWrap = el('div', 'slider-wrap');
+  const bubble = el('span', 'slider-bubble');
+  bubble.setAttribute('aria-hidden', 'true');
+  sliderWrap.append(slider, bubble);
+
   const hint = el('div', 'hint');
-  root.append(head, slider, hint);
+  root.append(head, sliderWrap, hint);
   if (helpBox) root.append(helpBox);
 
   // Bearbeitungstext beim Fokus. null = nicht im Bearbeitungsmodus.
@@ -249,6 +256,7 @@ function numberRow(key) {
     unmark();
     commit(setInput(session, key, Number(slider.value)));
   });
+  valueBubble({ slider, wrap: sliderWrap, bubble, format: () => displayOf(key, session.calc.inputs[key]) });
 
   const update = (s) => {
     const value = s.calc.inputs[key];
@@ -302,8 +310,16 @@ function switchRow(key) {
   btn.setAttribute('role', 'switch');
   btn.setAttribute('aria-label', spec.label);
   btn.dataset.focusKey = `switch:${key}`;
-  btn.append(el('span', 'switch-knob'));
+  const knob = el('span', 'switch-knob');
+  btn.append(knob);
+  // Dehnen beim Umschalten nur nach Klick (nicht beim Neuzeichnen). Ende der Animation nimmt die Klasse wieder weg.
+  btn.addEventListener('animationend', (event) => {
+    if (event.target === knob) btn.classList.remove('is-squash');
+  });
   btn.addEventListener('click', () => {
+    btn.classList.remove('is-squash');
+    void btn.offsetWidth; // Animation auch bei schnellem Doppelklick neu starten
+    btn.classList.add('is-squash');
     commit(setInput(session, key, session.calc.inputs[key] !== true));
   });
 
@@ -361,6 +377,7 @@ function choiceRow(key) {
   const update = (s) => {
     const value = s.calc.inputs[key];
     for (const btn of buttons) btn.setAttribute('aria-pressed', String(btn.dataset.value === value));
+    syncSeg(seg);
   };
   return { node: root, update };
 }
@@ -742,6 +759,7 @@ function renderSegments() {
   for (const btn of $('seg-mode').querySelectorAll('button')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.mode === session.mode));
   }
+  for (const id of ['seg-kind', 'seg-sub', 'seg-mode']) syncSeg($(id));
 }
 
 function bindSegments() {
@@ -749,29 +767,34 @@ function bindSegments() {
     btn.addEventListener('click', () => {
       // Quickie ist nur ein Oberflächenzustand: keine Art, keine Sitzungsänderung.
       if (btn.dataset.kind === 'quickie') {
-        if (!isQuickieActive()) {
+        if (!isQuickieActive()) withPageTransition(btn, () => {
           setQuickieActive(true);
           render();
-        }
+        });
         return;
       }
-      const wasQuickie = isQuickieActive();
-      setQuickieActive(false);
-      const current = session.calc.kind;
       // „Leerstehend“ wählt Kapitalanleger; die Unterart wird danach über den zweiten Umschalter gesetzt.
       const target = btn.dataset.kind === 'leer' ? 'kap' : btn.dataset.kind;
-      if (target !== current) commit(switchKind(session, target));
-      else if (wasQuickie) render();
+      const wasQuickie = isQuickieActive();
+      // Schon aktiver Knopf: nichts, keine Transition.
+      if (target === session.calc.kind && !wasQuickie) return;
+      withPageTransition(btn, () => {
+        setQuickieActive(false);
+        if (target !== session.calc.kind) commit(switchKind(session, target));
+        else if (wasQuickie) render();
+      });
     });
   }
   for (const btn of $('seg-sub').querySelectorAll('button')) {
     btn.addEventListener('click', () => {
-      if (btn.dataset.kind !== session.calc.kind) commit(switchKind(session, btn.dataset.kind));
+      if (btn.dataset.kind === session.calc.kind) return;
+      withPageTransition(btn, () => commit(switchKind(session, btn.dataset.kind)));
     });
   }
   for (const btn of $('seg-mode').querySelectorAll('button')) {
     btn.addEventListener('click', () => {
-      if (btn.dataset.mode !== session.mode) commit(setMode(session, btn.dataset.mode));
+      if (btn.dataset.mode === session.mode) return;
+      withPageTransition(btn, () => commit(setMode(session, btn.dataset.mode)));
     });
   }
 }
@@ -807,6 +830,7 @@ function render() {
   }
   renderSegments();
   setQuickieLayout(quick);
+  syncSegs();
   if (quick) {
     renderQuickie();
   } else {
@@ -820,17 +844,78 @@ function render() {
 
 // MARK: - Bereiche
 
-/** Bereich anzeigen. Rechner, Objekte und Einstellungen werden beim Anzeigen frisch gezeichnet. */
-function showView(name) {
-  for (const view of VIEWS) $(`view-${view}`).hidden = view !== name;
-  for (const btn of document.querySelectorAll('.tabbar [data-view]')) {
-    if (btn.dataset.view === name) btn.setAttribute('aria-current', 'page');
-    else btn.removeAttribute('aria-current');
+let currentView = null;
+let tabIndTimer = 0;
+
+/**
+ * Markierung des aktiven Reiters (span.tab-ind in der Leiste) ausrichten. instant: ohne Gleitbewegung.
+ * Beim Wechsel zuerst die Strecke beider Reiter überspannen, nach 180 ms auf den Zielreiter gleiten.
+ */
+function syncTabInd(instant = false) {
+  const nav = document.querySelector('.tabbar');
+  const ind = nav?.querySelector(':scope > .tab-ind');
+  const btn = nav?.querySelector('.tab[aria-current="page"]');
+  if (!ind || !btn || nav.clientWidth === 0) return;
+  clearTimeout(tabIndTimer);
+  const width = nav.clientWidth;
+  const left = btn.offsetLeft;
+  const right = width - (left + btn.offsetWidth);
+  const place = (l, r) => {
+    ind.style.left = `${l}px`;
+    ind.style.right = `${r}px`;
+  };
+  if (instant || reducedMotion() || !ind.hasAttribute('data-ready')) {
+    ind.style.transition = 'none';
+    place(left, right);
+    void ind.offsetWidth; // Position ohne Übergang übernehmen, dann Übergänge wieder zulassen
+    ind.style.transition = '';
+    ind.dataset.ready = '1';
+    return;
   }
-  if (name === 'rechner') render();
-  if (name === 'objekte') renderObjects();
-  if (name === 'einstellungen') renderSettings();
-  window.scrollTo(0, 0);
+  const oldLeft = ind.offsetLeft;
+  const oldRight = width - (oldLeft + ind.offsetWidth);
+  if (oldLeft === left && oldRight === right) return;
+  place(Math.min(oldLeft, left), Math.min(oldRight, right));
+  tabIndTimer = setTimeout(() => place(left, right), 180);
+}
+
+/**
+ * Änderung mit Seitenübergang. Die neue Ansicht wächst vom Mittelpunkt des Auslösers (originEl) aus.
+ * Ohne reduzierte Bewegung und mit View-Transitions-API; sonst update() direkt.
+ */
+function withPageTransition(originEl, update) {
+  if (!originEl || reducedMotion() || typeof document.startViewTransition !== 'function') {
+    update();
+    return;
+  }
+  const r = originEl.getBoundingClientRect();
+  document.documentElement.style.setProperty('--vt-x', `${r.left + r.width / 2}px`);
+  document.documentElement.style.setProperty('--vt-y', `${r.top + r.height / 2}px`);
+  document.startViewTransition(update);
+}
+
+/**
+ * Bereich anzeigen. Rechner, Objekte und Einstellungen werden beim Anzeigen frisch gezeichnet.
+ * Echter Wechsel: Übergang vom angetippten Reiter (fromTab) aus.
+ */
+function showView(name, fromTab = null) {
+  const first = currentView === null;
+  const changed = name !== currentView;
+  const apply = () => {
+    currentView = name;
+    for (const view of VIEWS) $(`view-${view}`).hidden = view !== name;
+    for (const btn of document.querySelectorAll('.tabbar [data-view]')) {
+      if (btn.dataset.view === name) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
+    if (name === 'rechner') render();
+    if (name === 'objekte') renderObjects();
+    if (name === 'einstellungen') renderSettings();
+    window.scrollTo(0, 0);
+    syncTabInd(first || !changed);
+  };
+  if (first || !changed) apply();
+  else withPageTransition(fromTab, apply);
 }
 
 function init() {
@@ -842,14 +927,16 @@ function init() {
   initSettings(ctx);
   initActions(ctx);
   for (const btn of document.querySelectorAll('.tabbar [data-view]')) {
-    btn.addEventListener('click', () => showView(btn.dataset.view));
+    btn.addEventListener('click', () => showView(btn.dataset.view, btn));
   }
 
   formEl.addEventListener('pointerdown', tapOutsideBlurs);
   installScrollKeeper();
+  installRubberBand();
   window.addEventListener('resize', () => {
     for (const pill of document.querySelectorAll('.pill')) fitPill(pill);
     fitAll();
+    syncTabInd(true);
   });
 
   showView('rechner');

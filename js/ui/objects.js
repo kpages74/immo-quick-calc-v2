@@ -3,8 +3,8 @@
 import { searchObjects, duplicateObject, removeObject } from '../library.js';
 import { presentObjectRow } from '../present.js';
 import { loadCalculation } from '../session.js';
-import { el } from './controls.js';
-import { confirmDialog, showStatus, SAVE_FAILED } from './dialogs.js';
+import { el, holdToConfirm } from './controls.js';
+import { showStatus, SAVE_FAILED } from './dialogs.js';
 import { confirmDiscard } from './actions.js';
 
 const $ = (id) => document.getElementById(id);
@@ -82,7 +82,7 @@ function objectItem(calc, currentId) {
   actions.append(
     actionButton('Öffnen', `Öffnen: ${row.name}`, 'btn', () => openObject(calc)),
     actionButton('Duplizieren', `Duplizieren: ${row.name}`, 'btn', () => duplicate(calc.id)),
-    actionButton('Löschen', `Löschen: ${row.name}`, 'btn btn-danger', () => remove(calc)),
+    holdDeleteButton(calc, row.name),
   );
   item.append(actions);
   return item;
@@ -103,15 +103,17 @@ function duplicate(id) {
   renderObjects();
 }
 
-async function remove(calc) {
-  const name = calc.name || 'Ohne Namen';
-  const ok = await confirmDialog({
-    title: 'Objekt löschen?',
-    text: `„${name}“ wird aus den gespeicherten Objekten entfernt.`,
-    okLabel: 'Löschen',
-    danger: true,
-  });
-  if (!ok) return;
+/** Löschen nur nach Gedrückt-Halten (1,2 s); Loslassen früher bricht ab. Kein Klick, keine Rückfrage. */
+function holdDeleteButton(calc, name) {
+  const button = el('button', 'btn btn-danger hold-btn');
+  button.type = 'button';
+  button.setAttribute('aria-label', `Gedrückt halten zum Löschen: ${name}`);
+  button.append(el('span', 'hold-fill'), el('span', 'hold-label', 'Halten zum Löschen'));
+  holdToConfirm(button, () => removeNow(calc), 1200);
+  return button;
+}
+
+function removeNow(calc) {
   showStatus(ctx.setObjects(removeObject(ctx.getObjects(), calc.id)) ? 'Objekt gelöscht' : SAVE_FAILED);
   ctx.render();
   renderObjects();

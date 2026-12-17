@@ -1,7 +1,7 @@
 // Service Worker der Immo Quick-Calc 2.0: Offline-Nutzung. Bei jeder Änderung der Dateien CACHE_NAME erhöhen,
 // Bei jedem Update auch die Versionsnummer in index.html erhöhen (class app-version und class version).
 // damit alte Caches entfernt und die neuen Dateien geladen werden.
-const CACHE_NAME = 'iqc2-v22';
+const CACHE_NAME = 'iqc2-v24';
 
 const ASSETS = [
   './',
@@ -43,6 +43,7 @@ const ASSETS = [
   './js/ui/exposebox.js',
   './js/ui/pdfreader.js',
   './js/ui/ocr.js',
+  './js/ui/rubberband.js',
   './js/vendor/pdf.min.js',
   './js/vendor/pdf.worker.min.js',
 ];
